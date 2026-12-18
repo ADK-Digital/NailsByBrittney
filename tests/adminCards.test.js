@@ -15,6 +15,7 @@ globalThis.fetch = async (url, options = {}) => {
   calls.push({ path, body });
   switch (path) {
     case '/auth/v1/user': return Response.json({ id: 'owner', email });
+    case '/rest/v1/customers': return Response.json({ id: 'selected', square_customer_id: 'existing-sq' });
     case '/rest/v1/rpc/find_matching_customer_identity': return Response.json([]);
     case '/v2/customers': return Response.json({ customer: { id: 'sq' } });
     case '/v2/cards': return Response.json({ card: { id: 'verified', enabled: body.source_id === 'valid' } });
@@ -102,4 +103,24 @@ test('a rejected booking disables the newly verified Square card', async () => {
   const response = await post({ ...booking, addCard: true, squareCardToken: 'valid', note: 'conflict' });
   assert.match(response.body, /overlaps/);
   assert.equal(calls.at(-1).path, '/v2/cards/verified/disable');
+});
+
+test('selected customer is booked by ID with or without card entry', async () => {
+  for (const addCard of [false, true]) {
+    const response = await post({
+      ...booking, customerId: 'selected', communicationPreference: undefined,
+      addCard, squareCardToken: addCard ? 'valid' : undefined,
+    });
+    assert.equal(response.statusCode, 200);
+    const { body } = calls.at(-1);
+    const params = addCard ? body.p_booking : body;
+    assert.equal(params.p_customer_id, 'selected');
+    assert.equal(params.p_first_name, null);
+    assert.equal(params.p_communication_preference, null);
+    assert.ok(!calls.some(c => c.path.includes('find_matching_customer_identity')));
+    if (addCard) {
+      assert.equal(body.p_expected_customer_id, 'selected');
+      assert.equal(body.p_square_customer_id, 'existing-sq');
+    }
+  }
 });

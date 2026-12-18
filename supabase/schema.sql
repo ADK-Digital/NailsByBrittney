@@ -1265,6 +1265,9 @@ as $$
   limit 1
 $$;
 
+-- Replace the old signature so calls with default arguments remain unambiguous.
+begin;
+drop function if exists create_admin_appointment(text,text,text,text,text,uuid[],timestamptz,communication_preference);
 create or replace function create_admin_appointment(
   p_first_name text,
   p_last_name text,
@@ -1273,7 +1276,8 @@ create or replace function create_admin_appointment(
   p_note text,
   p_service_ids uuid[],
   p_start_at timestamptz,
-  p_communication_preference communication_preference default null
+  p_communication_preference communication_preference default null,
+  p_customer_id uuid default null
 )
 returns jsonb
 language plpgsql
@@ -1302,7 +1306,7 @@ declare
   v_idempotency_key text;
 begin
   perform expire_stale_pending_appointments();
-  if p_communication_preference is null then raise exception 'Communication preference is required'; end if;
+  if p_customer_id is null and p_communication_preference is null then raise exception 'Communication preference is required'; end if;
   if p_service_ids is null or cardinality(p_service_ids) = 0 then raise exception 'At least one service is required'; end if;
   if exists (
     with selected as (
@@ -1343,7 +1347,16 @@ begin
   if exists (select 1 from blocked_times b where tstzrange(b.start_at, b.end_at, '[)') && tstzrange(p_start_at, v_end_at, '[)')) then raise exception 'Requested time is blocked'; end if;
   if exists (select 1 from appointments a where a.archived_at is null and tstzrange(a.start_at, a.end_at, '[)') && tstzrange(p_start_at, v_end_at, '[)') and a.status in ('confirmed', 'completed', 'no_show', 'pending_confirmation')) then raise exception 'Requested time overlaps another appointment'; end if;
 
-  v_customer_id := match_or_create_customer(p_first_name, p_last_name, p_email, p_phone, p_note, p_communication_preference, null, null, null, null);
+  if p_customer_id is null then
+    v_customer_id := match_or_create_customer(p_first_name, p_last_name, p_email, p_phone, p_note, p_communication_preference, null, null, null, null);
+  else
+    select id into v_customer_id from customers where id = p_customer_id for update;
+    if not found then raise exception 'Customer not found. Refresh and try again.'; end if;
+    if nullif(btrim(p_note), '') is not null then
+      insert into customer_notes(customer_id, note_text, source)
+      values (v_customer_id, btrim(p_note), 'booking');
+    end if;
+  end if;
   v_req := next_request_number();
   v_est_text := case when v_variable then 'Estimated total starts at $' || to_char(v_total_min, 'FM9999990.00') else 'Estimated total is $' || to_char(v_total_min, 'FM9999990.00') end;
   v_idempotency_key := 'admin-' || to_char(now() at time zone 'utc', 'YYYYMMDD"T"HH24MISSMS"Z"') || '-' || gen_random_uuid()::text;
@@ -1359,6 +1372,10 @@ begin
   return jsonb_build_object('appointment_id', v_apt_id, 'booking_request_number', v_req, 'estimated_total_text', v_est_text, 'estimated_total_min', v_total_min, 'total_duration_minutes', v_total_minutes);
 end;
 $$;
+
+revoke execute on function create_admin_appointment from public, anon, authenticated;
+grant execute on function create_admin_appointment to service_role;
+commit;
 
 alter table booking_intake_audit enable row level security;
 drop policy if exists "auth manage booking intake audit" on booking_intake_audit;
@@ -1677,7 +1694,8 @@ begin
       p_booking->>'p_phone', p_booking->>'p_note',
       array(select jsonb_array_elements_text(p_booking->'p_service_ids')::uuid),
       (p_booking->>'p_start_at')::timestamptz,
-      (p_booking->>'p_communication_preference')::communication_preference
+      (p_booking->>'p_communication_preference')::communication_preference,
+      (p_booking->>'p_customer_id')::uuid
     );
     p_appointment_id := (result->>'appointment_id')::uuid;
   elsif p_expected_customer_id is null then

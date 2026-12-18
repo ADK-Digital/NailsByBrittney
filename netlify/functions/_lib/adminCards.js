@@ -16,7 +16,13 @@ export async function saveAdminCard({ token, booking, appointmentId }) {
   }
 
   let customer;
-  if (booking) {
+  if (booking?.p_customer_id) {
+    const { data, error } = await supabaseAdmin.from('customers')
+      .select('id,first_name,last_name,email,phone,square_customer_id,square_card_id')
+      .eq('id', booking.p_customer_id).single();
+    if (error || !data) throw new Error('Customer not found. Refresh and try again.');
+    customer = { ...data, customer_id: data.id };
+  } else if (booking) {
     const { p_first_name, p_last_name, p_email, p_phone } = booking;
     const { data, error } = await supabaseAdmin.rpc('find_matching_customer_identity', {
       p_first_name, p_last_name, p_email, p_phone,
