@@ -465,7 +465,7 @@ export async function chargeAppointment({
   }
 
   const { appointment } = await loadAppointment(appointmentId);
-  if (!appointment.customers.square_card_id || appointment.customers.card_on_file_status !== 'on_file') {
+  if (!appointment.customers?.square_customer_id || !appointment.customers.square_card_id || appointment.customers.card_on_file_status !== 'on_file') {
     throw new Error('Customer does not have an active card on file.');
   }
 

@@ -1,3 +1,4 @@
+import { saveAdminCard } from './_lib/adminCards.js';
 import { json, ensureServerConfig, supabaseAdmin } from './_lib/supabaseAdmin.js';
 import {
   transitionAppointment,
@@ -32,9 +33,8 @@ function allowAdminAuthBypass() {
 }
 
 async function authorizeAdminRequest(event) {
-  if (allowAdminAuthBypass()) return { user: null, email: 'local-admin' };
-
   const token = getBearerToken(event);
+  if (!token && allowAdminAuthBypass()) return { user: null, email: 'local-admin' };
   if (!token) return { response: json(401, { error: 'Unauthorized' }) };
 
   ensureServerConfig();
@@ -291,20 +291,32 @@ async function handleAppointmentAction(payload, context = {}) {
     return { ok: true };
   }
 
+  if (payload.action === 'add_card') {
+    await saveAdminCard({ token: payload.squareCardToken, appointmentId: payload.appointmentId });
+    return { ok: true };
+  }
+
   if (payload.action === 'create_admin_appointment') {
-    if (!['sms', 'email', 'both'].includes(payload.communicationPreference)) {
+    const customerId = payload.customerId || null;
+    if (!customerId && !['sms', 'email', 'both'].includes(payload.communicationPreference)) {
       throw new Error('Please select a communication preference.');
     }
-    const { data, error } = await supabaseAdmin.rpc('create_admin_appointment', {
-      p_first_name: payload.firstName?.trim(),
-      p_last_name: payload.lastName?.trim(),
-      p_email: payload.email?.trim() || null,
-      p_phone: payload.phone?.trim(),
+    const booking = {
+      p_customer_id: customerId,
+      p_first_name: customerId ? null : payload.firstName?.trim(),
+      p_last_name: customerId ? null : payload.lastName?.trim(),
+      p_email: customerId ? null : payload.email?.trim() || null,
+      p_phone: customerId ? null : payload.phone?.trim(),
       p_note: payload.note?.trim() || null,
       p_service_ids: payload.serviceIds || [],
       p_start_at: payload.startAt,
-      p_communication_preference: payload.communicationPreference,
-    });
+      p_communication_preference: customerId ? null : payload.communicationPreference,
+    };
+    if (payload.addCard || payload.squareCardToken) {
+      const appointment = await saveAdminCard({ token: payload.squareCardToken, booking });
+      return { ok: true, appointment };
+    }
+    const { data, error } = await supabaseAdmin.rpc('create_admin_appointment', booking);
     if (error) throw error;
     return { ok: true, appointment: data };
   }
@@ -382,6 +394,9 @@ export const handler = async (event) => {
 
     if (event.httpMethod === 'POST') {
       const payload = JSON.parse(event.body || '{}');
+      if (!authContext.user && ['create_admin_appointment', 'add_card'].includes(payload.action)) {
+        return json(401, { error: 'Unauthorized' });
+      }
       const result = await handleAppointmentAction(payload, authContext);
       return json(200, result);
     }
