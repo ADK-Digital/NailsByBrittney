@@ -160,9 +160,21 @@ export async function sendBookingCreatedEmail({ customer, appointment, services 
   });
 }
 
+export function sendBookingReminderEmail(appointment) {
+  return sendBookingEmail({
+    type: 'booking_reminder',
+    customer: appointment.customers,
+    appointment,
+    subject: 'Your Nails by Brittney appointment reminder',
+    heading: 'Appointment reminder',
+    introLine: `Your appointment is scheduled for ${formatAppointmentDateTime(appointment.start_at)}.`,
+    detailLines: [`Booking #: ${formatBookingNumber(appointment.booking_request_number)}.`],
+  });
+}
+
 export async function sendBookingConfirmedEmail({ customer, appointment, services }) {
   const details = createAppointmentSummary({ appointment, services });
-  await sendBookingEmail({
+  return sendBookingEmail({
     type: 'booking_confirmed',
     customer,
     appointment,
