@@ -1043,6 +1043,20 @@ input,textarea,select{padding:.68rem .72rem;border-radius:12px;border:1px solid 
   text-align:left;
 }
 
+.add-block-panel .manual-booking-option{
+  align-items:center;
+  justify-content:center;
+}
+
+.manual-booking-option input[type='checkbox']{
+  width:auto;
+  margin:0;
+}
+
+.add-block-panel .card-entry-help{
+  text-align:center;
+}
+
 .block-datetime-row{
   display:grid;
   grid-template-columns:minmax(110px,140px) minmax(0,1fr);
