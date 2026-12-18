@@ -1,3 +1,4 @@
+import SquareCardField from '../components/SquareCardField';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createRecord,
@@ -33,6 +34,7 @@ import {
   fetchClientMessages,
   sendClientMessage,
   createAdminAppointment,
+  addAppointmentCard,
   fetchAvailability,
 } from '../lib/bookingApi';
 import { hasSupabaseConfig, supabase } from '../lib/supabase';
@@ -846,7 +848,16 @@ function MessageThread({ customer, appointment = null }) {
   </section>;
 }
 
+function AdminCardEntry({ cardRef }) {
+  return <>
+    <p className="muted">With customer permission, save this card to their profile. It replaces any previous card. No charge will be made.</p>
+    <SquareCardField ref={cardRef} />
+  </>;
+}
+
 function AdminManualAppointmentPanel({ services, selectedDate, onSelectDate, onCreated }) {
+  const [addCard, setAddCard] = useState(false);
+  const cardRef = useRef(null);
   const [selectedServices, setSelectedServices] = useState([]);
   const [availability, setAvailability] = useState([]);
   const [selectedTime, setSelectedTime] = useState('');
@@ -894,7 +905,9 @@ function AdminManualAppointmentPanel({ services, selectedDate, onSelectDate, onC
     }
     setBusy(true); setError(''); setSuccess('');
     try {
-      await createAdminAppointment({ ...form, serviceIds: selectedServices, startAt: new Date(`${selectedDate}T${selectedTime}:00`).toISOString() });
+      const squareCardToken = addCard ? await cardRef.current.tokenize() : undefined;
+      await createAdminAppointment({ ...form, addCard, squareCardToken, serviceIds: selectedServices, startAt: new Date(`${selectedDate}T${selectedTime}:00`).toISOString() });
+      setAddCard(false);
       setSuccess('Appointment created and confirmed.');
       onCreated();
     } catch (e) { setError(e.message || 'Unable to create appointment.'); } finally { setBusy(false); }
@@ -909,7 +922,7 @@ function AdminManualAppointmentPanel({ services, selectedDate, onSelectDate, onC
     <label>First name<input required value={form.firstName} onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))} /></label>
     <label>Last name<input required value={form.lastName} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} /></label>
     <label>Phone<input required value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} /></label>
-    <label>Email<input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} /></label>
+    <label>Email<input required type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} /></label>
     <fieldset className="communication-preference-group">
       <legend>Communication preference</legend>
       <label className="service-check"><input type="radio" name="admin-communication-preference" value="sms" checked={form.communicationPreference === 'sms'} onChange={(e) => setForm((f) => ({ ...f, communicationPreference: e.target.value }))} /> SMS</label>
@@ -918,6 +931,8 @@ function AdminManualAppointmentPanel({ services, selectedDate, onSelectDate, onC
       <p className="muted"><a href="/privacy-policy" target="_blank" rel="noreferrer">View communication/privacy policies</a></p>
     </fieldset>
     <label>Note<textarea value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} /></label>
+    <label className="service-check"><input type="checkbox" checked={addCard} disabled={busy} onChange={(e) => setAddCard(e.target.checked)} />Add a card on file</label>
+    {addCard && <AdminCardEntry cardRef={cardRef} />}
     <button className="btn" disabled={busy}>{busy ? 'Creating...' : 'Create appointment'}</button>
     {error && <p className="admin-message error">{error}</p>}
     {success && <p className="admin-message success">{success}</p>}
@@ -941,6 +956,8 @@ function AppointmentCard({ appointment, customer, onRefresh }) {
   const [paymentNote, setPaymentNote] = useState('');
   const [actionNotice, setActionNotice] = useState({ type: '', text: '' });
   const [actionBusy, setActionBusy] = useState(false);
+  const [addingCard, setAddingCard] = useState(false);
+  const cardRef = useRef(null);
   const [showChargeOnFileModal, setShowChargeOnFileModal] = useState(false);
   const chargeOnFileSubmittingRef = useRef(false);
 
@@ -970,7 +987,7 @@ function AppointmentCard({ appointment, customer, onRefresh }) {
   const estimatedDuration = formatEstimatedDuration(appointment.total_duration_minutes);
   const bookingNotes = getAppointmentBookingNotes(appointment, customer || appointment.customers);
   const notificationWarnings = getAppointmentNotificationWarnings(appointment);
-  const hasSavedSquareCard = appointment.customers?.card_on_file_status === 'on_file' && !!appointment.customers?.square_card_id;
+  const hasSavedSquareCard = appointment.customers?.card_on_file_status === 'on_file' && !!appointment.customers?.square_card_id && !!appointment.customers.square_customer_id;
   const savedCardDescription = getSavedCardDescription(appointment.customers);
   const chargeOnFileAmount = centsToDollars(chargeableRemainingCents);
   const paymentsStatusPill = <span className={`pill payment-status-pill payment-status-${operationalPaymentStatus}`}>{formatPaymentStatus(operationalPaymentStatus)}</span>;
@@ -1025,7 +1042,7 @@ function AppointmentCard({ appointment, customer, onRefresh }) {
           </div>
           <button type="button" className="btn primary" disabled={actionBusy} onClick={applyPayment}>Apply Payment</button>
         </div>
-        <div className="admin-action-grid">
+        {hasSavedSquareCard && <div className="admin-action-grid">
           <button className="btn" disabled={actionBusy} onClick={chargeLateFee}>Charge late fee (defaulted to 25%)</button>
           <input
             type="text"
@@ -1056,7 +1073,7 @@ function AppointmentCard({ appointment, customer, onRefresh }) {
             placeholder="Type service amount (e.g. $85.00)"
             aria-label="Service charge dollar amount"
           />
-        </div>
+        </div>}
         <div className="admin-action-grid">
           <button className="btn" disabled={actionBusy} onClick={() => call(() => adminRefundAppointment({ appointmentId: appointment.id, target: 'late' }), 'Late fee refunded successfully.')}>Refund late fee</button>
           <button className="btn" disabled={actionBusy} onClick={() => call(() => adminRefundAppointment({ appointmentId: appointment.id, target: 'no_show' }), 'No-show fee refunded successfully.')}>Refund no-show fee</button>
@@ -1179,6 +1196,7 @@ function AppointmentCard({ appointment, customer, onRefresh }) {
           <strong>{appointmentDateTime}</strong>
           <span className="appointment-customer">{customerName}</span>
           <span className="appointment-booking-number">Booking #{formatBookingNumber(appointment.booking_request_number)}</span>
+          {!hasSavedSquareCard && <span>No card on file</span>}
           {!!notificationWarnings.length && <span className="notification-warning-pill">Communication warning</span>}
         </span>
         <span className="appointment-toggle-status">
@@ -1216,7 +1234,17 @@ function AppointmentCard({ appointment, customer, onRefresh }) {
       <div className="admin-action-grid appointment-status-actions" aria-label="Appointment status actions">
         {['confirmed', 'declined', 'cancelled', 'completed', 'no_show'].map((status) => <button key={status} className="btn" disabled={actionBusy} onClick={() => call(() => setAppointmentStatus(appointment.id, status), `Appointment marked ${formatAdminStatus(status)}.`)}>{formatAdminStatus(status)}</button>)}
       </div>
-      <p className="muted">Communication preference: {formatCommunicationPreference(appointment.customers?.communication_preference)} • Card: {appointment.customers?.card_on_file_status || 'missing'} {appointment.customers?.card_brand ? `(${appointment.customers.card_brand} ••••${appointment.customers.card_last4 || ''})` : ''}</p>
+      <p className="muted">Communication preference: {formatCommunicationPreference(appointment.customers?.communication_preference)} • {hasSavedSquareCard ? savedCardDescription : 'No card on file'}</p>
+      {!hasSavedSquareCard && <>
+        <button type="button" className="btn" disabled={actionBusy} onClick={() => setAddingCard(!addingCard)}>{addingCard ? 'Cancel card entry' : 'Add card'}</button>
+        {addingCard && <>
+          <AdminCardEntry cardRef={cardRef} />
+          <button type="button" className="btn primary" disabled={actionBusy} onClick={() => call(async () => {
+            await addAppointmentCard(appointment.id, await cardRef.current.tokenize());
+            setAddingCard(false);
+          }, 'Card saved.')}>Save card</button>
+        </>}
+      </>}
 
       <details className="appointment-messages-card">
         <summary>
@@ -1243,7 +1271,7 @@ function AppointmentCard({ appointment, customer, onRefresh }) {
         {renderPaymentsPanel()}
       </details>
 
-      {showChargeOnFileModal && <div className="admin-modal-overlay" role="presentation">
+      {hasSavedSquareCard && showChargeOnFileModal && <div className="admin-modal-overlay" role="presentation">
         <div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby={`charge-card-title-${appointment.id}`}>
           <h3 className="admin-modal-title" id={`charge-card-title-${appointment.id}`}>Charge Saved Card?</h3>
           <div className="admin-modal-body">

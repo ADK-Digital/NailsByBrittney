@@ -1046,7 +1046,7 @@ begin
         square_card_id = coalesce(p_square_card_id, square_card_id),
         card_brand = coalesce(p_card_brand, card_brand),
         card_last4 = coalesce(p_card_last4, card_last4),
-        card_on_file_status = case when coalesce(p_square_card_id, square_card_id) is null then card_on_file_status else 'on_file'::card_on_file_status end,
+        card_on_file_status = case when p_square_card_id is null then card_on_file_status else 'on_file'::card_on_file_status end,
         updated_at = now()
     where id = customer_row.id
     returning * into customer_row;
@@ -1640,3 +1640,62 @@ create policy "auth manage inventory receipt files" on storage.objects
   for all to authenticated
   using (bucket_id = 'inventory-receipts' and is_service_admin())
   with check (bucket_id = 'inventory-receipts' and is_service_admin());
+
+-- Admin card collection. On existing databases, also replace the ten-argument
+-- match_or_create_customer above to preserve disabled cards on cardless bookings.
+begin;
+-- Only the server can book, including through the legacy cardless overload.
+do $$
+declare
+  booking_function regprocedure;
+begin
+  for booking_function in
+    select oid::regprocedure from pg_proc
+    where pronamespace = 'public'::regnamespace
+      and proname in ('create_admin_appointment', 'create_booking_request')
+  loop
+    execute format('revoke execute on function %s from public, anon, authenticated', booking_function);
+    execute format('grant execute on function %s to service_role', booking_function);
+  end loop;
+end $$;
+
+revoke insert, update on appointments, customers from public, anon, authenticated;
+
+-- Save against the same customer that Square verified, or roll back the entire booking.
+create or replace function save_admin_appointment_card(
+  p_booking jsonb, p_appointment_id uuid, p_expected_customer_id uuid,
+  p_expected_card_id text, p_square_customer_id text, p_square_card_id text,
+  p_card_brand text, p_card_last4 text
+) returns jsonb language plpgsql set search_path = public as $$
+declare
+  result jsonb;
+  target_id uuid;
+begin
+  if p_booking is not null then
+    result := create_admin_appointment(
+      p_booking->>'p_first_name', p_booking->>'p_last_name', p_booking->>'p_email',
+      p_booking->>'p_phone', p_booking->>'p_note',
+      array(select jsonb_array_elements_text(p_booking->'p_service_ids')::uuid),
+      (p_booking->>'p_start_at')::timestamptz,
+      (p_booking->>'p_communication_preference')::communication_preference
+    );
+    p_appointment_id := (result->>'appointment_id')::uuid;
+  elsif p_expected_customer_id is null then
+    raise exception 'Appointment customer required';
+  end if;
+
+  select customer_id into strict target_id from appointments
+    where id = p_appointment_id and archived_at is null for update;
+  update customers set square_customer_id = p_square_customer_id,
+    square_card_id = p_square_card_id, card_brand = p_card_brand,
+    card_last4 = p_card_last4, card_on_file_status = 'on_file', updated_at = now()
+  where id = target_id and (p_expected_customer_id is null or id = p_expected_customer_id)
+    and square_card_id is not distinct from p_expected_card_id
+    and (square_customer_id is null or square_customer_id = p_square_customer_id);
+  if not found then raise exception 'Customer changed. Refresh and try again.'; end if;
+  return result;
+end $$;
+
+revoke execute on function save_admin_appointment_card from public, anon, authenticated;
+grant execute on function save_admin_appointment_card to service_role;
+commit;

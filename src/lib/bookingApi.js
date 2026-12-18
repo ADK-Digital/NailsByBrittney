@@ -175,3 +175,7 @@ export async function sendClientMessage(payload) {
 export async function createAdminAppointment(payload) {
   return postAdminAppointmentAction({ action: 'create_admin_appointment', ...payload });
 }
+
+export function addAppointmentCard(appointmentId, squareCardToken) {
+  return postAdminAppointmentAction({ action: 'add_card', appointmentId, squareCardToken });
+}
