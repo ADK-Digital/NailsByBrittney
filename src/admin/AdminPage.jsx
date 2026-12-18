@@ -850,7 +850,7 @@ function MessageThread({ customer, appointment = null }) {
 
 function AdminCardEntry({ cardRef }) {
   return <>
-    <p className="muted">With customer permission, save this card to their profile. It replaces any previous card. No charge will be made.</p>
+    <p className="muted card-entry-help">With customer permission, save this card to their profile. It replaces any previous card. No charge will be made.</p>
     <SquareCardField ref={cardRef} />
   </>;
 }
@@ -943,7 +943,7 @@ function AdminManualAppointmentPanel({ customers, services, selectedDate, onSele
         </option>)}
       </select>
     </label>
-    <label className="service-check">
+    <label className="service-check manual-booking-option">
       <input type="checkbox" checked={newCustomer} disabled={busy} onChange={(e) => changeCustomer('', e.target.checked)} />
       New customer?
     </label>
@@ -961,7 +961,7 @@ function AdminManualAppointmentPanel({ customers, services, selectedDate, onSele
       </fieldset>
     </>}
     <label>Note<textarea value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} /></label>
-    <label className="service-check"><input type="checkbox" checked={addCard} disabled={busy} onChange={(e) => setAddCard(e.target.checked)} />Add a card on file</label>
+    <label className="service-check manual-booking-option"><input type="checkbox" checked={addCard} disabled={busy} onChange={(e) => setAddCard(e.target.checked)} />Add a card on file</label>
     {addCard && <AdminCardEntry cardRef={cardRef} />}
     <button className="btn" disabled={busy}>{busy ? 'Creating...' : 'Create appointment'}</button>
     {error && <p className="admin-message error">{error}</p>}
