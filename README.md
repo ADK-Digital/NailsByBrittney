@@ -22,7 +22,9 @@ Public marketing site + full booking and admin management with Supabase + Netlif
 - `today`, `tomorrow`, `day Friday`
 - `find name-or-phone`
 - `undo 123`
-- `remind 123`
+- `remind 123` sends an immediate reminder for an upcoming confirmed appointment by the customer’s preferred channels. This command does not schedule future messages.
+
+Manual appointments are confirmed on creation. They send the same customer confirmation as approved online requests. Select a saved customer to use their current preference or choose text, email, or both for a new customer. Confirm permission before selecting texts.
 
 SMS is used for appointment/admin command workflows only. Email is outbound transactional email through Resend; inbound email threading is not part of the current production system.
 

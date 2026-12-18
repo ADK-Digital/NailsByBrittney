@@ -855,10 +855,11 @@ function AdminCardEntry({ cardRef }) {
   </>;
 }
 
-const emptyCustomerForm = { firstName: '', lastName: '', phone: '', email: '', note: '', communicationPreference: '' };
+const emptyCustomerForm = { smsConsentAcknowledged: false, firstName: '', lastName: '', phone: '', email: '', note: '', communicationPreference: '' };
 
 function AdminManualAppointmentPanel({ customers, services, selectedDate, onSelectDate, onCreated }) {
   const [customerId, setCustomerId] = useState('');
+  const selectedCustomer = customers.find((customer) => customer.id === customerId);
   const [newCustomer, setNewCustomer] = useState(false);
   const [addCard, setAddCard] = useState(false);
   const cardRef = useRef(null);
@@ -906,7 +907,7 @@ function AdminManualAppointmentPanel({ customers, services, selectedDate, onSele
   };
   const submit = async (event) => {
     event.preventDefault();
-    if (!newCustomer && !customers.some((customer) => customer.id === customerId)) {
+    if (!newCustomer && !selectedCustomer) {
       setError('Select a customer or choose “New customer?”.');
       return;
     }
@@ -922,10 +923,10 @@ function AdminManualAppointmentPanel({ customers, services, selectedDate, onSele
     try {
       const squareCardToken = addCard ? await cardRef.current.tokenize() : undefined;
       const details = newCustomer ? form : { customerId, note: form.note };
-      await createAdminAppointment({ ...details, addCard, squareCardToken, serviceIds: selectedServices, startAt: new Date(`${selectedDate}T${selectedTime}:00`).toISOString() });
+      const result = await createAdminAppointment({ ...details, addCard, squareCardToken, serviceIds: selectedServices, startAt: new Date(`${selectedDate}T${selectedTime}:00`).toISOString() });
       setAddCard(false);
       setSuccess('Appointment created and confirmed.');
-      onCreated();
+      onCreated(result.notificationWarning);
     } catch (e) { setError(e.message || 'Unable to create appointment.'); } finally { setBusy(false); }
   };
   return <form className="add-block-panel" onSubmit={submit}>
@@ -947,16 +948,26 @@ function AdminManualAppointmentPanel({ customers, services, selectedDate, onSele
       <input type="checkbox" checked={newCustomer} disabled={busy} onChange={(e) => changeCustomer('', e.target.checked)} />
       New customer?
     </label>
+    {selectedCustomer && <p className="muted">Confirmation preference — {formatCommunicationPreference(selectedCustomer.communication_preference)}</p>}
     {newCustomer && <>
       <label>First name<input required value={form.firstName} onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))} /></label>
       <label>Last name<input required value={form.lastName} onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))} /></label>
       <label>Phone<input required value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} /></label>
       <label>Email<input required type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} /></label>
       <fieldset className="communication-preference-group">
-        <legend>Communication preference</legend>
-        <label className="service-check"><input type="radio" name="admin-communication-preference" value="sms" checked={form.communicationPreference === 'sms'} onChange={(e) => setForm((f) => ({ ...f, communicationPreference: e.target.value }))} /> SMS</label>
-        <label className="service-check"><input type="radio" name="admin-communication-preference" value="email" checked={form.communicationPreference === 'email'} onChange={(e) => setForm((f) => ({ ...f, communicationPreference: e.target.value }))} /> Email</label>
-        <label className="service-check"><input type="radio" name="admin-communication-preference" value="both" checked={form.communicationPreference === 'both'} onChange={(e) => setForm((f) => ({ ...f, communicationPreference: e.target.value }))} /> Both</label>
+        <legend>Appointment communications</legend>
+        <label>Customer preference
+          <select required value={form.communicationPreference} onChange={(e) => setForm((f) => ({ ...f, communicationPreference: e.target.value, smsConsentAcknowledged: false }))}>
+            <option value="">Select a preference</option>
+            <option value="sms">Text only</option>
+            <option value="email">Email only</option>
+            <option value="both">Text and email</option>
+          </select>
+        </label>
+        {['sms', 'both'].includes(form.communicationPreference) && <label className="service-check manual-booking-option">
+          <input type="checkbox" required checked={form.smsConsentAcknowledged} onChange={(e) => setForm((f) => ({ ...f, smsConsentAcknowledged: e.target.checked }))} />
+          The customer agreed to receive appointment texts from Nails by Brittney at this number.
+        </label>}
         <p className="muted"><a href="/privacy-policy" target="_blank" rel="noreferrer">View communication/privacy policies</a></p>
       </fieldset>
     </>}
@@ -1681,6 +1692,7 @@ export default function AdminPage() {
   const [customerPage, setCustomerPage] = useState(0);
   const [appointmentCalendarMonth, setAppointmentCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selectedAppointmentDate, setSelectedAppointmentDate] = useState(() => toLocalIsoDate(new Date()));
+  const [confirmationWarning, setConfirmationWarning] = useState(false);
   const [addAppointmentOpen, setAddAppointmentOpen] = useState(false);
   const [calendarAvailabilityDays, setCalendarAvailabilityDays] = useState(new Set());
   const [customerSearch, setCustomerSearch] = useState('');
@@ -2116,7 +2128,8 @@ export default function AdminPage() {
               </button>;
             })}
           </div>
-          {addAppointmentOpen && <AdminManualAppointmentPanel customers={sortedCustomers} services={services} selectedDate={selectedAppointmentDate} onSelectDate={setSelectedAppointmentDate} onCreated={async () => { setAddAppointmentOpen(false); await refreshBookingAdmin(); }} />}
+          {confirmationWarning && <p className="admin-warning-banner" role="alert">Appointment booked. One or more confirmations may not have been sent. Please follow up with the customer.</p>}
+          {addAppointmentOpen && <AdminManualAppointmentPanel customers={sortedCustomers} services={services} selectedDate={selectedAppointmentDate} onSelectDate={setSelectedAppointmentDate} onCreated={async (warning) => { setConfirmationWarning(warning); setAddAppointmentOpen(false); await refreshBookingAdmin(); }} />}
           {!bookingAdminError && <div className="admin-list">{dayAppointments.map((appointment) => <AppointmentCard key={appointment.id} appointment={appointment} customer={customersById.get(appointment.customer_id)} onRefresh={refreshBookingAdmin} />)}</div>}
           {!bookingAdminError && !dayAppointments.length && <p className="muted">No appointments on {selectedAppointmentDate}.</p>}
           <AppointmentArchivePanel open={archivesOpen} archives={appointmentArchives} onToggle={() => setArchivesOpen((value) => !value)} onLoad={refreshAppointmentArchives} onDownload={downloadArchivedAppointment} />

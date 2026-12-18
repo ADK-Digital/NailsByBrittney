@@ -1,4 +1,5 @@
 import { supabaseAdmin } from './supabaseAdmin.js';
+import { normalizePhoneNumber } from './phone.js';
 import { BOOKING_LINK } from './config.js';
 import { canSendSms, logSmsSkipped, sendSms } from './notifications.js';
 import { logClientMessage } from './clientMessages.js';
@@ -135,6 +136,22 @@ async function logAudit(appointmentId, actionType, initiatedBy, note, commandTex
   });
 }
 
+// The admin RPC already confirmed the appointment. Never replay the status transition.
+export async function notifyAdminBooking(appointmentId, smsConsent) {
+  const table = supabaseAdmin.from('appointments');
+  const query = smsConsent ? table.update({
+    sms_consent_given: true,
+    sms_consented_at: new Date().toISOString(),
+    sms_consent_text_version: 'admin-verbal-v1',
+  }) : table;
+  const { data: appointment, error } = await query
+    .select('*, customers(*), appointment_services(service_name_snapshot)')
+    .eq('id', appointmentId).eq('status', 'confirmed').is('archived_at', null).single();
+  if (error || !appointment?.customers?.communication_preference) return false;
+  const services = appointment.appointment_services.map(service => service.service_name_snapshot);
+  return notifyCustomerStatus(appointment, services, 'confirmed');
+}
+
 async function notifyCustomerStatus(appointment, services, nextStatus, context = {}) {
   const serviceList = services.join(', ');
   const date = new Date(appointment.start_at).toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'long', day: 'numeric' });
@@ -144,12 +161,14 @@ async function notifyCustomerStatus(appointment, services, nextStatus, context =
   if (nextStatus === 'confirmed') {
     const sms = context.confirmationMessageOverride
       || `Your appointment with Nails By Brittney is confirmed for ${date} at ${time}, for ${serviceList}. ${appointment.estimated_total_text}. Estimated appointment length: ${formatDuration(appointment.total_duration_minutes)}.`;
+    let sent = true;
     if (canSendSms(preference)) {
-      const sent = await sendSms(appointment.customers.phone, sms, { type: `booking_${nextStatus}`, preference });
+      sent = await sendSms(normalizePhoneNumber(appointment.customers.phone), sms, { type: `booking_${nextStatus}`, preference });
       if (!sent) await logNotificationFailure({ customerId: appointment.customers.id, appointmentId: appointment.id, channel: 'sms', body: `SMS delivery may have failed for booking ${nextStatus}. Please contact the customer directly if needed.` });
     } else logSmsSkipped({ type: `booking_${nextStatus}`, to: appointment.customers.phone, preference, reason: 'preference_not_sms' });
     const emailed = await sendBookingConfirmedEmail({ customer: appointment.customers, appointment, services });
     if (!emailed) await logNotificationFailure({ customerId: appointment.customers.id, appointmentId: appointment.id, channel: 'email', body: `Email delivery may have failed for booking ${nextStatus}. Please contact the customer directly if needed.` });
+    return sent && emailed;
   }
 
   if (nextStatus === 'declined') {

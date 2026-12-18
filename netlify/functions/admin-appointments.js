@@ -2,6 +2,7 @@ import { saveAdminCard } from './_lib/adminCards.js';
 import { json, ensureServerConfig, supabaseAdmin } from './_lib/supabaseAdmin.js';
 import {
   transitionAppointment,
+  notifyAdminBooking,
   chargeAppointment,
   refundAppointment,
   applyManualAppointmentPayment,
@@ -301,6 +302,10 @@ async function handleAppointmentAction(payload, context = {}) {
     if (!customerId && !['sms', 'email', 'both'].includes(payload.communicationPreference)) {
       throw new Error('Please select a communication preference.');
     }
+    const smsConsent = !customerId && ['sms', 'both'].includes(payload.communicationPreference);
+    if (smsConsent && payload.smsConsentAcknowledged !== true) {
+      throw new Error('Please confirm the customer agreed to receive appointment texts.');
+    }
     const booking = {
       p_customer_id: customerId,
       p_first_name: customerId ? null : payload.firstName?.trim(),
@@ -312,13 +317,18 @@ async function handleAppointmentAction(payload, context = {}) {
       p_start_at: payload.startAt,
       p_communication_preference: customerId ? null : payload.communicationPreference,
     };
+    let appointment;
     if (payload.addCard || payload.squareCardToken) {
-      const appointment = await saveAdminCard({ token: payload.squareCardToken, booking });
-      return { ok: true, appointment };
+      appointment = await saveAdminCard({ token: payload.squareCardToken, booking });
+    } else {
+      const { data, error } = await supabaseAdmin.rpc('create_admin_appointment', booking);
+      if (error) throw error;
+      appointment = data;
     }
-    const { data, error } = await supabaseAdmin.rpc('create_admin_appointment', booking);
-    if (error) throw error;
-    return { ok: true, appointment: data };
+
+    // A delivery problem must never invite a duplicate booking.
+    const notified = await notifyAdminBooking(appointment.appointment_id, smsConsent).catch(() => false);
+    return { ok: true, appointment, notificationWarning: !notified };
   }
 
   if (payload.action === 'delete_additional_availability') {

@@ -5,7 +5,8 @@ import {
   refundAppointment,
   getAppointmentStatusSummaryByRequestNumber,
 } from './_lib/bookingActions.js';
-import { normalizeCommunicationPreference, sendSms, notifyBrittney } from './_lib/notifications.js';
+import { sendBookingReminderEmail } from './_lib/email.js';
+import { canSendEmail, canSendSms, normalizeCommunicationPreference, sendSms, notifyBrittney } from './_lib/notifications.js';
 import { logClientMessage } from './_lib/clientMessages.js';
 import { APP_TIMEZONE } from './_lib/config.js';
 import { localDateTimeToUtcIso, toIsoDate } from './_lib/time.js';
@@ -790,20 +791,33 @@ const handlers = {
 
   async remind({ command }) {
     const requestNumber = parseRequestNumber(command.groups[0]);
-    const hours = Number(command.groups[1] || 24);
     const appointment = await findAppointmentByRequestNumber(requestNumber);
-    if (!appointment) return `Appointment ${formatBookingNumber(requestNumber)} not found.`;
-    const reminderMessage = `Reminder: your Nails By Brittney Appointment ${formatBookingNumber(requestNumber)} is scheduled for ${formatDateTime(appointment.start_at)}. Please reply if you have questions.`;
-    await sendToAppointmentCustomer(appointment, reminderMessage);
-    await safeLogClientMessage({
-      customerId: appointment.customer_id,
-      appointmentId: appointment.id,
-      direction: 'admin_to_customer',
-      channel: 'sms',
-      body: reminderMessage,
-      source: 'twilio_reminder',
-    });
-    return `Appointment ${formatBookingNumber(requestNumber)} reminder (${hours}h template) sent.`;
+    const number = formatBookingNumber(requestNumber);
+    if (!appointment) return `Appointment ${number} not found.`;
+    if (appointment.status !== 'confirmed' || new Date(appointment.start_at) <= new Date()) {
+      return 'Reminders require an upcoming confirmed appointment.';
+    }
+    const preference = appointment.customers?.communication_preference;
+    if (!preference) return 'Missing customer communication preference.';
+    const reminder = `Reminder: your Nails By Brittney Appointment ${number} is scheduled for ${formatDateTime(appointment.start_at)}.`;
+    const results = [];
+    async function record(channel, body, sent) {
+      results.push(`${channel} ${sent ? 'sent' : 'failed'}`);
+      await safeLogClientMessage({
+        customerId: appointment.customer_id, appointmentId: appointment.id,
+        direction: 'admin_to_customer', channel, body, source: 'twilio_reminder',
+        status: sent ? 'sent' : 'failed',
+      });
+    }
+    if (canSendSms(preference)) {
+      const message = `${reminder} Please reply if you have questions.`;
+      const sent = await sendSms(normalizePhone(appointment.customers.phone), message, { type: 'booking_reminder', preference });
+      await record('sms', message, sent);
+    }
+    if (canSendEmail(preference)) {
+      await record('email', reminder, await sendBookingReminderEmail(appointment));
+    }
+    return `Appointment ${number} reminder — ${results.join(', ')}.`;
   },
 };
 
